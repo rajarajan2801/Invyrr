@@ -139,6 +139,57 @@ if ($method==='GET') {
     if (isset($_GET['plans'])) {
         jsonList($pdo->query("SELECT * FROM chit_plans WHERE is_active=1 ORDER BY sort_order")->fetchAll());
     }
+    if (isset($_GET['monthly_report'])) {
+        // Two different axes, both "month-wise" but not the same month:
+        //   - due/paid/pending are keyed by each installment's DUE month
+        //     (start_date + N months, same schedule chitAnnotatePayments
+        //     uses) -- this is "what was expected/outstanding that month",
+        //     independent of when it was actually paid.
+        //   - collected is keyed by the payment's own payment_date month
+        //     -- actual cash received that month, which can land in a
+        //     different month than its due date on an early/late payment.
+        // Cancelled enrollments' already-made payments still count as real
+        // cash collected and as "paid" for their due month, but their
+        // never-going-to-happen future installments are excluded from
+        // due/pending so a dead enrollment doesn't inflate what's owed.
+        $enrollments = $pdo->query("SELECT ce.id, ce.start_date, ce.status, cp.duration_months, cp.monthly_amount FROM chit_enrollments ce JOIN chit_plans cp ON cp.id = ce.plan_id")->fetchAll();
+        $payStmt = $pdo->prepare("SELECT amount, payment_date FROM chit_payments WHERE enrollment_id = ? ORDER BY payment_date, id");
+        $today = new DateTime('today');
+        $months = [];
+        foreach ($enrollments as $enr) {
+            $payStmt->execute([$enr['id']]);
+            $payments = $payStmt->fetchAll();
+            $paidCount = count($payments);
+            $start = new DateTime($enr['start_date']);
+            if ($enr['status'] !== 'cancelled') {
+                for ($i = 1; $i <= (int)$enr['duration_months']; $i++) {
+                    $due = (clone $start)->modify('+'.($i-1).' months');
+                    $due->setDate((int)$due->format('Y'), (int)$due->format('m'), 10);
+                    $key = $due->format('Y-m');
+                    if (!isset($months[$key])) $months[$key] = ['month'=>$key,'due'=>0,'paid'=>0,'pending'=>0,'collected'=>0.0];
+                    $months[$key]['due']++;
+                    if ($i <= $paidCount) $months[$key]['paid']++;
+                    elseif ($enr['status'] === 'active' && $due <= $today) $months[$key]['pending']++;
+                }
+            } else {
+                // Still record paid-installment counts for a cancelled
+                // enrollment's own history, just not its future schedule.
+                for ($i = 1; $i <= $paidCount; $i++) {
+                    $due = (clone $start)->modify('+'.($i-1).' months');
+                    $key = $due->format('Y-m');
+                    if (!isset($months[$key])) $months[$key] = ['month'=>$key,'due'=>0,'paid'=>0,'pending'=>0,'collected'=>0.0];
+                    $months[$key]['paid']++;
+                }
+            }
+            foreach ($payments as $p) {
+                $pm = (new DateTime($p['payment_date']))->format('Y-m');
+                if (!isset($months[$pm])) $months[$pm] = ['month'=>$pm,'due'=>0,'paid'=>0,'pending'=>0,'collected'=>0.0];
+                $months[$pm]['collected'] += (float)$p['amount'];
+            }
+        }
+        ksort($months);
+        jsonList(array_values($months));
+    }
     if (!empty($_GET['id'])) {
         $id = (int)$_GET['id'];
         $e = $pdo->prepare(

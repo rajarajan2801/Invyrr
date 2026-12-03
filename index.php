@@ -971,6 +971,7 @@ hr{border:none;border-top:1px solid var(--border);margin:14px 0}
     <div class="card-header">
       <span class="card-title">🐷 Chit Scheme</span>
       <div style="display:flex;gap:8px">
+        <button class="btn btn-outline btn-sm" onclick="openChitMonthlyReport()">📅 Monthly Report</button>
         <button class="btn btn-primary btn-sm" onclick="openChitEnrollModal()">+ New Enrollment</button>
       </div>
     </div>
@@ -1078,6 +1079,31 @@ hr{border:none;border-top:1px solid var(--border);margin:14px 0}
     </div>
     <div class="modal-footer">
       <button class="btn btn-outline" onclick="closeModal('modal-chit-detail')">Close</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal-backdrop" id="modal-chit-monthly">
+  <div class="modal" style="max-width:680px">
+    <div class="modal-header">
+      <span class="modal-title">📅 Chit — Month-wise Report</span>
+      <button class="modal-close" onclick="closeModal('modal-chit-monthly')">✕</button>
+    </div>
+    <div class="modal-body">
+      <div style="font-size:.76rem;color:var(--text3);margin-bottom:10px">
+        <strong>Due / Paid / Pending</strong> are counted by each installment's due month (the 10th, per the bonus rule) — "Pending" means already overdue, not just not-yet-due.
+        <strong>Collected</strong> is the actual cash received that calendar month, which can differ from the due month on an early or late payment.
+      </div>
+      <div class="tbl-wrap" style="max-height:420px;overflow-y:auto">
+        <table>
+          <thead><tr><th>Month</th><th>Due</th><th>Paid</th><th>Pending</th><th>Collected ₹</th></tr></thead>
+          <tbody id="chit-monthly-body"></tbody>
+        </table>
+      </div>
+      <div id="chit-monthly-empty" class="empty-state" style="display:none"><span class="empty-icon">📅</span><strong>No chit activity yet</strong></div>
+    </div>
+    <div class="modal-footer">
+      <button class="btn btn-outline" onclick="closeModal('modal-chit-monthly')">Close</button>
     </div>
   </div>
 </div>
@@ -6853,6 +6879,39 @@ async function updateChitEnrollmentStatus(){
     await api.put(API.chit, {id:_chitDetailId, status:status});
     toast('Status updated');
     loadChitEnrollments();
+  }catch(e){ toast(e.message,'error'); }
+}
+function openChitMonthlyReport(){
+  // Synchronous + opens immediately, same "New X" pattern used elsewhere
+  // on this page -- the fetch fills the table in moments later.
+  document.getElementById('chit-monthly-body').innerHTML='';
+  document.getElementById('chit-monthly-empty').style.display='none';
+  openModal('modal-chit-monthly');
+  loadChitMonthlyReport();
+}
+function fmtChitMonthLabel(ym){
+  const parts=ym.split('-'); const names=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+  return (names[parseInt(parts[1],10)-1]||parts[1])+' '+parts[0];
+}
+async function loadChitMonthlyReport(){
+  try{
+    const r=await api.get(API.chit+'?monthly_report=1');
+    const rows=r.data;
+    const tbody=document.getElementById('chit-monthly-body');
+    const empty=document.getElementById('chit-monthly-empty');
+    if(!rows.length){ tbody.innerHTML=''; empty.style.display='block'; return; }
+    empty.style.display='none';
+    const todayYm=new Date().toISOString().slice(0,7);
+    tbody.innerHTML=rows.map(function(m){
+      const isFuture=m.month>todayYm;
+      return `<tr${m.month===todayYm?' style="background:var(--surface2)"':''}>
+        <td><strong>${esc(fmtChitMonthLabel(m.month))}</strong>${m.month===todayYm?' <span class="badge badge-blue" style="font-size:.6rem">This month</span>':''}</td>
+        <td class="mono">${m.due}</td>
+        <td class="mono" style="color:var(--green)">${m.paid}</td>
+        <td class="mono"${m.pending>0?' style="color:var(--red);font-weight:700"':''}>${isFuture?'—':m.pending}</td>
+        <td class="mono">${CUR.sym}${fmtN(m.collected)}</td>
+      </tr>`;
+    }).join('');
   }catch(e){ toast(e.message,'error'); }
 }
 // Mirrors chitAnnotatePayments()'s due-date rule in api/chit.php: the
