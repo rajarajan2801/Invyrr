@@ -134,15 +134,20 @@ function chitBonusStatus(array $annotatedPayments, array $enr): string {
 }
 // Separate question from bonus eligibility: bonus_status is "has this
 // enrollment EVER missed a due date" (permanent once forfeited, even
-// after catching up). This is "does this enrollment currently owe money
-// right now" -- a customer who paid late once but is otherwise caught up
-// shows as up_to_date here while still showing bonus_status=forfeited.
+// after catching up) and keeps the flyer's own grace period -- paid any
+// time on or before the 10th still counts as on_time for the bonus. This
+// is "does this enrollment currently owe money right now", which per
+// Raj's own rule runs on a tighter clock: the installment for a given
+// month is expected from the 1st of that month, so it's "pending" (not
+// up to date) for the whole window between the 1st and whenever it's
+// actually paid -- it doesn't wait for the bonus grace period to lapse
+// before counting as outstanding.
 function chitDueCountAsOf(string $startDate, int $durationMonths, DateTime $asOf): int {
     $start = new DateTime($startDate);
     $count = 0;
     for ($i = 1; $i <= $durationMonths; $i++) {
         $due = (clone $start)->modify('+'.($i-1).' months');
-        $due->setDate((int)$due->format('Y'), (int)$due->format('m'), 10);
+        $due->setDate((int)$due->format('Y'), (int)$due->format('m'), 1);
         if ($due <= $asOf) $count++; else break;
     }
     return $count;
@@ -179,12 +184,19 @@ if ($method==='GET') {
             if ($enr['status'] !== 'cancelled') {
                 for ($i = 1; $i <= (int)$enr['duration_months']; $i++) {
                     $due = (clone $start)->modify('+'.($i-1).' months');
-                    $due->setDate((int)$due->format('Y'), (int)$due->format('m'), 10);
                     $key = $due->format('Y-m');
                     if (!isset($months[$key])) $months[$key] = ['month'=>$key,'due'=>0,'paid'=>0,'pending'=>0,'collected'=>0.0];
                     $months[$key]['due']++;
-                    if ($i <= $paidCount) $months[$key]['paid']++;
-                    elseif ($enr['status'] === 'active' && $due <= $today) $months[$key]['pending']++;
+                    if ($i <= $paidCount) {
+                        $months[$key]['paid']++;
+                    } else {
+                        // Pending from the 1st of the installment's own
+                        // month (Raj's rule), not the 10th -- that grace
+                        // period only governs bonus eligibility, not
+                        // whether this counts as currently outstanding.
+                        $pendingFrom = (clone $due)->setDate((int)$due->format('Y'), (int)$due->format('m'), 1);
+                        if ($enr['status'] === 'active' && $pendingFrom <= $today) $months[$key]['pending']++;
+                    }
                 }
             } else {
                 // Still record paid-installment counts for a cancelled
@@ -412,7 +424,13 @@ if ($method==='POST' && isset($_GET['payment'])) {
 }
 
 if ($method==='PUT' && isset($_GET['payment'])) {
-    requireAuth();
+    // Recording a new payment (POST above) stays open to any authenticated
+    // staff -- that's the cashier's day-to-day job. Editing one after the
+    // fact, especially its date, is a correction and is restricted the
+    // same way deleting one already is (same roles as the DELETE handlers
+    // in this file), so a backdated/mistyped date can't be quietly changed
+    // by whoever happens to be logged in.
+    requireRole('admin', 'manager', 'partner');
     $b = getBody();
     requireFields($b, ['id', 'amount', 'payment_date']);
     $id = (int)$b['id'];

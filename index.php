@@ -1096,7 +1096,7 @@ hr{border:none;border-top:1px solid var(--border);margin:14px 0}
     </div>
     <div class="modal-body">
       <div style="font-size:.76rem;color:var(--text3);margin-bottom:10px">
-        <strong>Due / Paid / Pending</strong> are counted by each installment's due month (the 10th, per the bonus rule) — "Pending" means already overdue, not just not-yet-due.
+        <strong>Due / Paid / Pending</strong> are counted by each installment's own month, expected from the 1st of that month — "Pending" means that month's installment hasn't been paid yet (the bonus's 10th-of-the-month grace period is separate and only affects bonus eligibility, not this).
         <strong>Collected</strong> is the actual cash received that calendar month, which can differ from the due month on an early or late payment.
       </div>
       <div class="tbl-wrap" style="max-height:420px;overflow-y:auto">
@@ -4073,6 +4073,7 @@ const HIDE_VENDOR_INFO = IS_FULFILLMENT_ROLE;
 const CAN_DELETE = (ROLE === 'admin' || ROLE === 'partner'); // delete is admin/partner only -- see canDelete() in includes/db.php for the server-side half
 const CAN_HOLD = (ROLE === 'admin' || ROLE === 'partner'); // same rule as CAN_DELETE (named separately for clarity at call sites) -- who can place/remove an Order Picking Hold, see api/picking_sessions.php's own onHold role check for the server-side half
 const CAN_VERIFY = ['admin','manager','partner'].includes(ROLE); // Order Picking: who can actually verify a picked/packed order -- Cashier does NOT get this, only payment recording
+const CHIT_CAN_EDIT_PAYMENT = ['admin','manager','partner'].includes(ROLE); // Chit Scheme: recording a new payment stays open to everyone authenticated, but correcting one (date especially) is admin/manager/partner only -- see the matching requireRole() in api/chit.php's PUT ?payment=1 handler
 const IS_ADMIN = (ROLE === 'admin'); // Narrower than CAN_VERIFY -- used where admin specifically (not manager/partner) needs to override a lock, e.g. backtracking a verified order's stage.
 // This user's own home Location (Settings → Users → Home Location), or
 // null if they don't have one. Mirrors $_SESSION['user']['location_id']
@@ -6162,13 +6163,23 @@ async function deletePayee(id,name){
   try{await api.delete(API.payees+'?id='+id);toast('Payee deleted');loadPayees();}
   catch(e){toast(e.message,'error');}
 }
-async function populatePayeeSelect(selId, emptyLabel, kind){
+async function populatePayeeSelect(selId, emptyLabel, kind, defaultNameMatch){
   const params=new URLSearchParams({active_only:1});
   if(kind) params.set('kind',kind);
   const r=await api.get(API.payees+'?'+params.toString()).catch(()=>({data:[]}));
   const sel=document.getElementById(selId);
   if(!sel)return;
   sel.innerHTML='<option value="">'+(emptyLabel||'— Select Payee —')+'</option>'+r.data.map(p=>'<option value="'+p.id+'">'+esc(p.name)+(p.type?' ('+esc(p.type)+')':'')+'</option>').join('');
+  // Optional convenience: pre-select a payee by name (case-insensitive,
+  // matched against just the name part before any " (type)" suffix) so a
+  // form that always collects into the same account doesn't make staff
+  // pick it every single time. Silently does nothing if no payee by that
+  // name exists yet -- it's a default, not a requirement.
+  if(defaultNameMatch){
+    const lower=defaultNameMatch.toLowerCase();
+    const match=r.data.find(p=>p.name.toLowerCase()===lower);
+    if(match) sel.value=match.id;
+  }
 }
 
 // ══════════════════════════════════════════════════════════
@@ -6814,7 +6825,7 @@ async function openChitDetail(id){
       <div><div style="font-size:.68rem;color:var(--text3);text-transform:uppercase;font-weight:600">Months</div><div class="mono">${e.months_covered} / ${e.duration_months}</div></div>
       <div><div style="font-size:.68rem;color:var(--text3);text-transform:uppercase;font-weight:600">Bonus</div><div><span class="badge ${(CHIT_BONUS_BADGE[e.bonus_status]||['badge-gray','—'])[0]}">${(CHIT_BONUS_BADGE[e.bonus_status]||['badge-gray','—'])[1]}</span> (₹${fmtN(e.bonus_amount)})</div></div>`;
     renderChitPaymentsTable(e.payments, e);
-    await populatePayeeSelect('chit-payment-payee','— No account —',null);
+    await populatePayeeSelect('chit-payment-payee','— No account —',null,'RRC');
     cancelChitPaymentEdit();
     const today=new Date();
     document.getElementById('chit-payment-date').value=today.getFullYear()+'-'+String(today.getMonth()+1).padStart(2,'0')+'-'+String(today.getDate()).padStart(2,'0');
@@ -6845,8 +6856,8 @@ function renderChitPaymentsTable(payments, enr){
     <td><span class="badge ${p.on_time?'badge-green':'badge-red'}">${p.on_time?'On Time':'Late'}</span></td>
     <td style="white-space:nowrap">
       <button class="btn btn-ghost btn-xs" onclick="printChitReceipt(${p.id})" title="Print receipt">🖨️</button>
-      <button class="btn btn-ghost btn-xs" onclick="editChitPaymentRow(${p.id})" title="Edit">✏️</button>
-      <button class="btn btn-ghost btn-xs" onclick="deleteChitPayment(${p.id})" title="Delete">🗑️</button>
+      ${CHIT_CAN_EDIT_PAYMENT?`<button class="btn btn-ghost btn-xs" onclick="editChitPaymentRow(${p.id})" title="Edit">✏️</button>`:''}
+      ${CAN_DELETE?`<button class="btn btn-ghost btn-xs" onclick="deleteChitPayment(${p.id})" title="Delete">🗑️</button>`:''}
     </td>
   </tr>`).join('');
 }
