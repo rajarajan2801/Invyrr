@@ -132,6 +132,21 @@ function chitBonusStatus(array $annotatedPayments, array $enr): string {
     if (count($annotatedPayments) >= $durationMonths && $totalPaid >= $requiredTotal) return 'earned';
     return 'on_track';
 }
+// Separate question from bonus eligibility: bonus_status is "has this
+// enrollment EVER missed a due date" (permanent once forfeited, even
+// after catching up). This is "does this enrollment currently owe money
+// right now" -- a customer who paid late once but is otherwise caught up
+// shows as up_to_date here while still showing bonus_status=forfeited.
+function chitDueCountAsOf(string $startDate, int $durationMonths, DateTime $asOf): int {
+    $start = new DateTime($startDate);
+    $count = 0;
+    for ($i = 1; $i <= $durationMonths; $i++) {
+        $due = (clone $start)->modify('+'.($i-1).' months');
+        $due->setDate((int)$due->format('Y'), (int)$due->format('m'), 10);
+        if ($due <= $asOf) $count++; else break;
+    }
+    return $count;
+}
 
 // ── Enrollments / plans ──────────────────────────────────────────────
 if ($method==='GET') {
@@ -190,6 +205,27 @@ if ($method==='GET') {
         ksort($months);
         jsonList(array_values($months));
     }
+    if (isset($_GET['month_payments'])) {
+        // Drill-down for the monthly report -- lets staff see exactly
+        // which payments make up a month's "Collected" total, so a date
+        // that looks wrong (wrong year typed in, etc.) can be found and
+        // corrected via the normal edit-payment flow instead of guessing
+        // from a single number.
+        $ym = (string)$_GET['month_payments'];
+        if (!preg_match('/^\d{4}-\d{2}$/', $ym)) jsonError('Invalid month');
+        $stmt = $pdo->prepare(
+            "SELECT cpay.id, cpay.enrollment_id, cpay.amount, cpay.payment_date, cpay.mode, cpay.reference_no,
+                    c.name AS customer_name, c.phone AS customer_phone, cp.label AS plan_label
+             FROM chit_payments cpay
+             JOIN chit_enrollments ce ON ce.id = cpay.enrollment_id
+             JOIN customers c ON c.id = ce.customer_id
+             JOIN chit_plans cp ON cp.id = ce.plan_id
+             WHERE DATE_FORMAT(cpay.payment_date, '%Y-%m') = ?
+             ORDER BY cpay.payment_date, cpay.id"
+        );
+        $stmt->execute([$ym]);
+        jsonList($stmt->fetchAll());
+    }
     if (!empty($_GET['id'])) {
         $id = (int)$_GET['id'];
         $e = $pdo->prepare(
@@ -245,13 +281,28 @@ if ($method==='GET') {
     // needed because eligibility depends on walking each payment against
     // its own due date (see chitAnnotatePayments), not just the sum.
     $payStmt = $pdo->prepare("SELECT amount, payment_date FROM chit_payments WHERE enrollment_id = ? ORDER BY payment_date, id");
+    $today = new DateTime('today');
     foreach ($rows as &$r) {
         $r['months_covered'] = (float)$r['monthly_amount'] > 0 ? floor((float)$r['total_paid'] / (float)$r['monthly_amount']) : 0;
         $payStmt->execute([$r['id']]);
         $annotated = chitAnnotatePayments($payStmt->fetchAll(), $r['start_date']);
         $r['bonus_status'] = chitBonusStatus($annotated, $r);
+        if ($r['status'] === 'active') {
+            $dueToday = chitDueCountAsOf($r['start_date'], (int)$r['duration_months'], $today);
+            $r['months_behind']   = max(0, $dueToday - (int)$r['months_covered']);
+            $r['payment_status']  = $r['months_behind'] > 0 ? 'behind' : 'up_to_date';
+        } else {
+            // "Up to date / behind" only means something for a plan
+            // that's still running -- a completed one is done by
+            // definition, and a cancelled one isn't being chased anymore.
+            $r['months_behind']  = 0;
+            $r['payment_status'] = $r['status'] === 'completed' ? 'up_to_date' : 'n/a';
+        }
     }
     unset($r);
+    if (!empty($_GET['payment_status'])) {
+        $rows = array_values(array_filter($rows, function($r) { return $r['payment_status'] === $_GET['payment_status']; }));
+    }
     jsonList($rows);
 }
 

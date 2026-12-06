@@ -984,10 +984,15 @@ hr{border:none;border-top:1px solid var(--border);margin:14px 0}
           <option value="completed">Completed</option>
           <option value="cancelled">Cancelled</option>
         </select>
+        <select class="form-control" id="chit-payment-filter" style="max-width:170px" onchange="loadChitEnrollments()">
+          <option value="">All Payment Status</option>
+          <option value="behind">⚠️ Behind (pending)</option>
+          <option value="up_to_date">✅ Up to date</option>
+        </select>
       </div>
     </div>
     <div class="tbl-wrap"><table>
-      <thead><tr><th>Customer</th><th>Phone</th><th>Plan</th><th>Started</th><th>Paid</th><th>Months</th><th>Bonus</th><th>Status</th><th>Actions</th></tr></thead>
+      <thead><tr><th>Customer</th><th>Phone</th><th>Plan</th><th>Started</th><th>Paid</th><th>Months</th><th>Payment</th><th>Bonus</th><th>Status</th><th>Actions</th></tr></thead>
       <tbody id="chit-enrollments-body"></tbody>
     </table></div>
     <div id="chit-enrollments-empty" class="empty-state" style="display:none"><span class="empty-icon">🐷</span><strong>No chit enrollments yet</strong></div>
@@ -1096,11 +1101,23 @@ hr{border:none;border-top:1px solid var(--border);margin:14px 0}
       </div>
       <div class="tbl-wrap" style="max-height:420px;overflow-y:auto">
         <table>
-          <thead><tr><th>Month</th><th>Due</th><th>Paid</th><th>Pending</th><th>Collected ₹</th></tr></thead>
+          <thead><tr><th>Month</th><th>Due</th><th>Paid</th><th>Pending</th><th>Collected ₹</th><th></th></tr></thead>
           <tbody id="chit-monthly-body"></tbody>
         </table>
       </div>
       <div id="chit-monthly-empty" class="empty-state" style="display:none"><span class="empty-icon">📅</span><strong>No chit activity yet</strong></div>
+      <div id="chit-monthly-detail" style="display:none;margin-top:14px;border-top:1px solid var(--border2);padding-top:12px">
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px">
+          <div style="font-weight:700;font-size:.85rem" id="chit-monthly-detail-title">Payments</div>
+          <button class="btn btn-ghost btn-xs" onclick="document.getElementById('chit-monthly-detail').style.display='none'">✕ Close</button>
+        </div>
+        <div class="tbl-wrap" style="max-height:220px;overflow-y:auto">
+          <table>
+            <thead><tr><th>Date</th><th>Customer</th><th>Phone</th><th>Plan</th><th>Amount ₹</th><th>Mode</th><th>Reference</th></tr></thead>
+            <tbody id="chit-monthly-detail-body"></tbody>
+          </table>
+        </div>
+      </div>
     </div>
     <div class="modal-footer">
       <button class="btn btn-outline" onclick="closeModal('modal-chit-monthly')">Close</button>
@@ -6678,10 +6695,12 @@ async function loadChitPlans(){
 async function loadChitEnrollments(){
   const q=document.getElementById('chit-search')?.value||'';
   const status=document.getElementById('chit-status-filter')?.value||'';
+  const paymentStatus=document.getElementById('chit-payment-filter')?.value||'';
   try{
     const params=new URLSearchParams();
     if(q) params.set('q',q);
     if(status) params.set('status',status);
+    if(paymentStatus) params.set('payment_status',paymentStatus);
     const r=await api.get(API.chit+(params.toString()?'?'+params.toString():''));
     renderChitEnrollments(r.data);
   }catch(e){toast(e.message,'error');}
@@ -6701,6 +6720,9 @@ function renderChitEnrollments(rows){
     tbody.innerHTML=rows.map(e=>{
       const bonus=CHIT_BONUS_BADGE[e.bonus_status]||['badge-gray','—'];
       const statusCls=CHIT_STATUS_BADGE[e.status]||'badge-gray';
+      let paymentCell='<span class="badge badge-gray">—</span>';
+      if(e.payment_status==='up_to_date') paymentCell='<span class="badge badge-green">✅ Up to date</span>';
+      else if(e.payment_status==='behind') paymentCell=`<span class="badge badge-red">⚠️ Behind ${e.months_behind} mo</span>`;
       return `<tr>
         <td><strong>${esc(e.customer_name)}</strong></td>
         <td class="mono">${esc(e.customer_phone||'—')}</td>
@@ -6708,6 +6730,7 @@ function renderChitEnrollments(rows){
         <td>${esc(e.start_date)}</td>
         <td class="mono">${CUR.sym}${fmtN(e.total_paid)} / ${CUR.sym}${fmtN(e.monthly_amount*e.duration_months)}</td>
         <td class="mono">${e.months_covered} / ${e.duration_months}</td>
+        <td>${paymentCell}</td>
         <td><span class="badge ${bonus[0]}">${bonus[1]}</span></td>
         <td><span class="badge ${statusCls}">${esc(e.status)}</span></td>
         <td style="white-space:nowrap">
@@ -6886,6 +6909,7 @@ function openChitMonthlyReport(){
   // on this page -- the fetch fills the table in moments later.
   document.getElementById('chit-monthly-body').innerHTML='';
   document.getElementById('chit-monthly-empty').style.display='none';
+  document.getElementById('chit-monthly-detail').style.display='none';
   openModal('modal-chit-monthly');
   loadChitMonthlyReport();
 }
@@ -6910,8 +6934,30 @@ async function loadChitMonthlyReport(){
         <td class="mono" style="color:var(--green)">${m.paid}</td>
         <td class="mono"${m.pending>0?' style="color:var(--red);font-weight:700"':''}>${isFuture?'—':m.pending}</td>
         <td class="mono">${CUR.sym}${fmtN(m.collected)}</td>
+        <td><button class="btn btn-ghost btn-xs" onclick="showChitMonthDetail('${m.month}')" title="See which payments make up this month">🔍</button></td>
       </tr>`;
     }).join('');
+  }catch(e){ toast(e.message,'error'); }
+}
+async function showChitMonthDetail(ym){
+  const box=document.getElementById('chit-monthly-detail');
+  const body=document.getElementById('chit-monthly-detail-body');
+  setElText('chit-monthly-detail-title', 'Payments collected in '+fmtChitMonthLabel(ym));
+  box.style.display='block';
+  body.innerHTML='<tr><td colspan="7" style="text-align:center;padding:12px;color:var(--text3)">Loading…</td></tr>';
+  try{
+    const r=await api.get(API.chit+'?month_payments='+encodeURIComponent(ym));
+    const rows=r.data;
+    if(!rows.length){ body.innerHTML='<tr><td colspan="7" style="text-align:center;padding:12px;color:var(--text3)">No payments recorded with a date in this month</td></tr>'; return; }
+    body.innerHTML=rows.map(p=>`<tr>
+      <td>${esc(p.payment_date)}</td>
+      <td>${esc(p.customer_name)}</td>
+      <td class="mono">${esc(p.customer_phone||'—')}</td>
+      <td>${esc(p.plan_label)}</td>
+      <td class="mono">${CUR.sym}${fmtN(p.amount)}</td>
+      <td>${esc(p.mode)}</td>
+      <td class="mono" style="font-size:.76rem">${esc(p.reference_no||'—')}</td>
+    </tr>`).join('');
   }catch(e){ toast(e.message,'error'); }
 }
 // Mirrors chitAnnotatePayments()'s due-date rule in api/chit.php: the
