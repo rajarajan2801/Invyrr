@@ -6163,6 +6163,20 @@ async function deletePayee(id,name){
   try{await api.delete(API.payees+'?id='+id);toast('Payee deleted');loadPayees();}
   catch(e){toast(e.message,'error');}
 }
+// Matches by PREFIX against the option's visible text, not an exact name
+// match -- a payee is often named with extra detail tacked on (e.g. "RRC
+// (8438001669)" with an account/phone number baked into the name itself),
+// so "starts with RRC" is what actually finds "the RRC payee" a person
+// means, where an exact-equals check would silently match nothing.
+// Returns true if a match was selected.
+function selectPayeeOptionStartingWith(selId, prefix){
+  const sel=document.getElementById(selId); if(!sel) return false;
+  const lower=prefix.toLowerCase();
+  for(const opt of sel.options){
+    if(opt.value && opt.textContent.toLowerCase().startsWith(lower)){ sel.value=opt.value; return true; }
+  }
+  return false;
+}
 async function populatePayeeSelect(selId, emptyLabel, kind, defaultNameMatch){
   const params=new URLSearchParams({active_only:1});
   if(kind) params.set('kind',kind);
@@ -6170,16 +6184,11 @@ async function populatePayeeSelect(selId, emptyLabel, kind, defaultNameMatch){
   const sel=document.getElementById(selId);
   if(!sel)return;
   sel.innerHTML='<option value="">'+(emptyLabel||'— Select Payee —')+'</option>'+r.data.map(p=>'<option value="'+p.id+'">'+esc(p.name)+(p.type?' ('+esc(p.type)+')':'')+'</option>').join('');
-  // Optional convenience: pre-select a payee by name (case-insensitive,
-  // matched against just the name part before any " (type)" suffix) so a
-  // form that always collects into the same account doesn't make staff
-  // pick it every single time. Silently does nothing if no payee by that
-  // name exists yet -- it's a default, not a requirement.
-  if(defaultNameMatch){
-    const lower=defaultNameMatch.toLowerCase();
-    const match=r.data.find(p=>p.name.toLowerCase()===lower);
-    if(match) sel.value=match.id;
-  }
+  // Optional convenience: pre-select a payee by name so a form that
+  // always collects into the same account doesn't make staff pick it
+  // every single time. Silently does nothing if no payee by that name
+  // exists yet -- it's a default, not a requirement.
+  if(defaultNameMatch) selectPayeeOptionStartingWith(selId, defaultNameMatch);
 }
 
 // ══════════════════════════════════════════════════════════
@@ -6918,7 +6927,16 @@ function editChitPaymentRow(id){
   document.getElementById('chit-payment-date').value=p.payment_date;
   document.getElementById('chit-payment-mode').value=p.mode;
   document.getElementById('chit-payment-reference').value=p.reference_no||'';
-  const payeeSel=document.getElementById('chit-payment-payee'); if(payeeSel) payeeSel.value=p.payee_id||'';
+  const payeeSel=document.getElementById('chit-payment-payee');
+  if(payeeSel){
+    if(p.payee_id) payeeSel.value=p.payee_id;
+    // No account was ever recorded against this payment (most likely an
+    // older one, from before the RRC default existed) -- default it to
+    // RRC here too rather than leaving it blank, same as a new payment.
+    // A payment that DOES already have an account keeps it as-is; this
+    // never overrides a real recorded choice.
+    else selectPayeeOptionStartingWith('chit-payment-payee','RRC');
+  }
   setElText('chit-payment-save-btn','Update Payment');
   document.getElementById('chit-payment-cancel-edit-btn').style.display='';
 }
