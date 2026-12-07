@@ -6820,7 +6820,15 @@ async function openChitDetail(id){
     document.getElementById('chit-detail-summary').innerHTML=`
       <div><div style="font-size:.68rem;color:var(--text3);text-transform:uppercase;font-weight:600">Phone</div><div class="mono">${esc(e.customer_phone||'—')}</div></div>
       <div><div style="font-size:.68rem;color:var(--text3);text-transform:uppercase;font-weight:600">Address</div><div>${esc(e.customer_address||'—')}</div></div>
-      <div><div style="font-size:.68rem;color:var(--text3);text-transform:uppercase;font-weight:600">Started</div><div>${esc(e.start_date)}</div></div>
+      <div>
+        <div style="font-size:.68rem;color:var(--text3);text-transform:uppercase;font-weight:600">Started</div>
+        <div id="chit-start-date-display">${esc(e.start_date)}${CHIT_CAN_EDIT_PAYMENT?` <button class="btn btn-ghost btn-xs" onclick="editChitStartDate()" title="Correct the start date (affects on-time/bonus history for every payment on this plan)">✏️</button>`:''}</div>
+        <div id="chit-start-date-edit" style="display:none;white-space:nowrap">
+          <input type="date" id="chit-start-date-input" class="form-control" style="max-width:135px;display:inline-block;padding:3px 6px;font-size:.78rem">
+          <button class="btn btn-primary btn-xs" onclick="saveChitStartDate()" title="Save">✓</button>
+          <button class="btn btn-ghost btn-xs" onclick="cancelChitStartDateEdit()" title="Cancel">✕</button>
+        </div>
+      </div>
       <div><div style="font-size:.68rem;color:var(--text3);text-transform:uppercase;font-weight:600">Paid</div><div class="mono">${CUR.sym}${fmtN(e.total_paid)} / ${CUR.sym}${fmtN(e.monthly_amount*e.duration_months)}</div></div>
       <div><div style="font-size:.68rem;color:var(--text3);text-transform:uppercase;font-weight:600">Months</div><div class="mono">${e.months_covered} / ${e.duration_months}</div></div>
       <div><div style="font-size:.68rem;color:var(--text3);text-transform:uppercase;font-weight:600">Bonus</div><div><span class="badge ${(CHIT_BONUS_BADGE[e.bonus_status]||['badge-gray','—'])[0]}">${(CHIT_BONUS_BADGE[e.bonus_status]||['badge-gray','—'])[1]}</span> (₹${fmtN(e.bonus_amount)})</div></div>`;
@@ -6832,6 +6840,29 @@ async function openChitDetail(id){
     document.getElementById('chit-payment-amount').value=e.monthly_amount;
     openModal('modal-chit-detail');
   }catch(err){ toast(err.message,'error'); }
+}
+function editChitStartDate(){
+  document.getElementById('chit-start-date-input').value=(_chitDetailEnr&&_chitDetailEnr.start_date)||'';
+  document.getElementById('chit-start-date-display').style.display='none';
+  document.getElementById('chit-start-date-edit').style.display='block';
+}
+function cancelChitStartDateEdit(){
+  document.getElementById('chit-start-date-edit').style.display='none';
+  document.getElementById('chit-start-date-display').style.display='block';
+}
+async function saveChitStartDate(){
+  const val=document.getElementById('chit-start-date-input').value;
+  if(!val){ toast('Pick a date','error'); return; }
+  try{
+    await api.put(API.chit, {id:_chitDetailId, start_date:val});
+    toast('Start date updated');
+    // Full re-fetch, not a local patch -- every payment's installment
+    // number, due date, on-time flag and the overall bonus status are
+    // all derived from start_date, so they all need recomputing from
+    // the server, same as updateChitEnrollmentStatus() already does.
+    await openChitDetail(_chitDetailId);
+    loadChitEnrollments();
+  }catch(e){ toast(e.message,'error'); }
 }
 // Keyed by payment id rather than passing JSON.stringify(...) straight
 // into an onclick attribute -- a customer name, note, or reference

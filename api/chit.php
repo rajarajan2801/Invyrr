@@ -381,7 +381,14 @@ if ($method==='PUT' && !isset($_GET['payment'])) {
     $sets = []; $params = [];
     if ($status !== null) { $sets[] = 'status = ?'; $params[] = $status; }
     if (array_key_exists('notes', $b)) { $sets[] = 'notes = ?'; $params[] = trim($b['notes']); }
-    if (!empty($b['start_date'])) { $sets[] = 'start_date = ?'; $params[] = $b['start_date']; }
+    if (!empty($b['start_date'])) {
+        // Changing start_date reshapes which month every existing
+        // payment's due date (and therefore on-time/bonus status) falls
+        // in, so it's the same "correction, not routine data entry"
+        // category as editing a payment -- same elevated roles required.
+        requireRole('admin', 'manager', 'partner');
+        $sets[] = 'start_date = ?'; $params[] = $b['start_date'];
+    }
     if (!$sets) jsonError('Nothing to update');
     $params[] = $id;
     $pdo->prepare("UPDATE chit_enrollments SET ".implode(', ', $sets)." WHERE id = ?")->execute($params);
